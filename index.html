@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%232a2623'/%3E%3Crect x='10' y='12' width='44' height='40' rx='4' fill='%23f5efe2' stroke='%23d4aa59' stroke-width='4'/%3E%3Cpath d='M16 44l11-14 8 9 7-8 8 13H16z' fill='%233f5f57'/%3E%3Ccircle cx='42' cy='24' r='5' fill='%23c85a3a'/%3E%3C/svg%3E" />
+  <title>美術科常設美術館｜2D 俯視角探索遊戲</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-outer: #1d1b18;
+      --surface-glass: rgba(28, 25, 22, 0.78);
+      --surface-card: #f8f4ec;
+      --surface-card-soft: #efe8da;
+      --text-light: #f6f1e7;
+      --text-dark: #2a241e;
+      --text-muted: #6e6357;
+      --gold: #d4aa59;
+      --gold-deep: #b38637;
+      --border-soft: rgba(255, 248, 232, 0.16);
+      --border-card: rgba(42, 36, 30, 0.12);
+      --shadow-lg: 0 22px 56px rgba(0, 0, 0, 0.45);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #2d2924 0%, var(--bg-outer) 78%);
+      font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+      color: var(--text-light);
+      touch-action: none;
+      user-select: none;
+    }
+
+    /* Phaser 畫布容器 */
+    #game-container {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #game-container canvas {
+      display: block;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+      border-radius: 6px;
+    }
+
+    /* 全螢幕 HTML/CSS HUD 疊層 */
+    .hud-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    /* 左上展區資訊徽章 */
+    .zone-badge {
+      position: absolute;
+      top: calc(14px + var(--safe-top));
+      left: calc(14px + var(--safe-left));
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: var(--surface-glass);
+      border: 1px solid var(--border-soft);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+      max-width: min(280px, 56vw);
+    }
+
+    .zone-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: var(--gold);
+      box-shadow: 0 0 0 4px rgba(212, 170, 89, 0.22);
+      flex-shrink: 0;
+      transition: background-color 0.25s ease;
+    }
+
+    .zone-meta {
+      min-width: 0;
+    }
+
+    .zone-name {
+      font-family: 'Noto Serif TC', serif;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--text-light);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .zone-subtitle {
+      font-size: 11.5px;
+      color: rgba(246, 241, 231, 0.72);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 右上進度按鈕與小地圖 */
+    .top-right-panel {
+      position: absolute;
+      top: calc(14px + var(--safe-top));
+      right: calc(14px + var(--safe-right));
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .progress-btn {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 146px;
+      padding: 9px 13px;
+      border-radius: 14px;
+      background: var(--surface-glass);
+      border: 1px solid var(--border-soft);
+      backdrop-filter: blur(10px);
+      color: var(--text-light);
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+      transition: transform 0.15s ease, border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .progress-btn:hover {
+      border-color: rgba(212, 170, 89, 0.65);
+      background: rgba(38, 33, 28, 0.88);
+      transform: translateY(-1px);
+    }
+
+    .progress-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .progress-count {
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.15);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #b88a3b, #e8c776);
+      transition: width 0.35s ease;
+    }
+
+    .minimap-card {
+      pointer-events: auto;
+      padding: 6px;
+      border-radius: 12px;
+      background: var(--surface-glass);
+      border: 1px solid var(--border-soft);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.26);
+    }
+
+    #minimap-canvas {
+      display: block;
+      width: 144px;
+      height: 108px;
+      border-radius: 7px;
+    }
+
+    /* 操作提示膠囊 */
+    .controls-hint {
+      position: absolute;
+      bottom: calc(18px + var(--safe-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(24, 21, 18, 0.72);
+      border: 1px solid var(--border-soft);
+      color: rgba(246, 241, 231, 0.88);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      backdrop-filter: blur(8px);
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+
+    .controls-hint.is-hidden {
+      opacity: 0;
+      transform: translateX(-50%) translateY(8px);
+    }
+
+    /* 虛擬搖桿（左下） */
+    .joystick-zone {
+      position: absolute;
+      bottom: calc(20px + var(--safe-bottom));
+      left: calc(20px + var(--safe-left));
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(28, 25, 22, 0.42);
+      border: 1.5px solid rgba(255, 248, 232, 0.28);
+      backdrop-filter: blur(8px);
+      box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.24);
+      opacity: 0.62;
+      transition: opacity 0.2s ease, border-color 0.2s ease;
+    }
+
+    .joystick-zone:active,
+    .joystick-zone.is-active {
+      opacity: 0.96;
+      border-color: rgba(212, 170, 89, 0.75);
+    }
+
+    .joystick-knob {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 32%, #f4dc9e 0%, #c89d46 72%, #9a7026 100%);
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.36);
+      transform: translate(0px, 0px);
+      pointer-events: none;
+    }
+
+    /* 右下互動按鈕（同時支援點擊／觸控與鍵盤 E 提示） */
+    .interact-btn {
+      position: absolute;
+      bottom: calc(24px + var(--safe-bottom));
+      right: calc(20px + var(--safe-right));
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(10px) scale(0.95);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      max-width: min(320px, 56vw);
+      padding: 12px 18px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 244, 214, 0.65);
+      background: linear-gradient(135deg, #c69a45 0%, #9b7028 100%);
+      color: #fffdf8;
+      font-family: 'Noto Sans TC', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+      transition: opacity 0.2s ease, transform 0.2s ease, filter 0.15s ease;
+    }
+
+    .interact-btn.is-visible {
+      pointer-events: auto;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .interact-btn:active {
+      transform: scale(0.96);
+    }
+
+    .interact-btn:hover {
+      filter: brightness(1.06);
+    }
+
+    .interact-keycap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 24px;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.42);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .interact-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 彈窗共通背景遮罩 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
+      background: rgba(16, 14, 12, 0.68);
+      backdrop-filter: blur(8px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    .modal-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-card {
+      position: relative;
+      width: min(860px, 100%);
+      max-height: min(90vh, 720px);
+      overflow-y: auto;
+      border-radius: 20px;
+      background: var(--surface-card);
+      color: var(--text-dark);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      box-shadow: var(--shadow-lg);
+      transform: translateY(14px) scale(0.97);
+      transition: transform 0.24s ease;
+    }
+
+    .modal-backdrop.is-open .modal-card {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      z-index: 5;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid var(--border-card);
+      background: rgba(255, 255, 255, 0.9);
+      color: var(--text-dark);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .modal-close:hover {
+      background: #efe6d5;
+      transform: scale(1.06);
+    }
+
+    /* 展品鑑賞彈窗 */
+    .artwork-layout {
+      display: grid;
+      grid-template-columns: minmax(260px, 1.05fr) 1fr;
+    }
+
+    .artwork-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      background: linear-gradient(155deg, #2a2622 0%, #1c1a17 100%);
+    }
+
+    .artwork-frame {
+      padding: 12px;
+      border-radius: 8px;
+      background: #f5f0e6;
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.5);
+      max-width: 100%;
+    }
+
+    #modal-artwork-canvas {
+      display: block;
+      width: 100%;
+      max-width: 360px;
+      height: auto;
+      border-radius: 2px;
+    }
+
+    .artwork-info {
+      padding: 28px 28px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .badge-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-right: 36px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+
+    .pill-zone {
+      color: #fff;
+      background: var(--gold-deep);
+    }
+
+    .pill-viewed {
+      color: #705019;
+      background: rgba(212, 170, 89, 0.24);
+      border: 1px solid rgba(179, 134, 55, 0.35);
+    }
+
+    .artwork-title {
+      margin: 0;
+      font-family: 'Noto Serif TC', serif;
+      font-size: 28px;
+      line-height: 1.25;
+      color: #201a14;
+    }
+
+    .artwork-artist {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 500;
+      color: #5b4d3e;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .meta-item {
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--surface-card-soft);
+      border: 1px solid var(--border-card);
+    }
+
+    .meta-label {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .meta-value {
+      font-size: 13px;
+      font-weight: 700;
+      margin-top: 2px;
+      color: var(--text-dark);
+    }
+
+    .artwork-desc {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.8;
+      color: #3a322a;
+      user-select: text;
+    }
+
+    .modal-nav {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .btn-outline {
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-card);
+      background: #fffdf8;
+      color: var(--text-dark);
+      font-family: 'Noto Sans TC', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-outline:hover {
+      background: #efe6d6;
+      border-color: rgba(42, 36, 30, 0.25);
+    }
+
+    .btn-primary {
+      padding: 9px 18px;
+      border-radius: 10px;
+      border: none;
+      background: linear-gradient(135deg, #c69a45 0%, #9b7028 100%);
+      color: #fffdf8;
+      font-family: 'Noto Sans TC', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    /* 導覽員 / 展區門牌對話彈窗 */
+    .message-card {
+      width: min(520px, 100%);
+      padding: 28px;
+      border-top: 5px solid var(--gold);
+    }
+
+    .message-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: var(--gold-deep);
+      margin-bottom: 6px;
+    }
+
+    .message-title {
+      margin: 0 0 12px;
+      padding-right: 32px;
+      font-family: 'Noto Serif TC', serif;
+      font-size: 22px;
+      color: #201a14;
+    }
+
+    .message-body {
+      margin: 0 0 22px;
+      font-size: 14.5px;
+      line-height: 1.85;
+      white-space: pre-line;
+      color: #3a322a;
+      user-select: text;
+    }
+
+    /* 展品清單彈窗 */
+    .directory-card {
+      width: min(760px, 100%);
+      padding: 26px;
+    }
+
+    .directory-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-right: 40px;
+      margin-bottom: 18px;
+    }
+
+    .directory-title {
+      margin: 0;
+      font-family: 'Noto Serif TC', serif;
+      font-size: 22px;
+      color: #201a14;
+    }
+
+    .directory-groups {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .dir-group {
+      padding: 14px;
+      border-radius: 14px;
+      background: var(--surface-card-soft);
+      border: 1px solid var(--border-card);
+    }
+
+    .dir-group-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+
+    .dir-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .dir-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: #fffdf8;
+      color: var(--text-dark);
+      font-family: 'Noto Sans TC', sans-serif;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .dir-item:hover {
+      border-color: rgba(179, 134, 55, 0.65);
+      transform: translateX(2px);
+    }
+
+    .dir-status {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(42, 36, 30, 0.08);
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .dir-status.is-viewed {
+      background: rgba(212, 170, 89, 0.28);
+      color: #6f4f15;
+    }
+
+    .directory-footer {
+      margin-top: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* 手機與窄螢幕響應式調整 */
+    @media (max-width: 780px) {
+      .artwork-layout {
+        grid-template-columns: 1fr;
+      }
+
+      .artwork-stage {
+        padding: 18px;
+      }
+
+      #modal-artwork-canvas {
+        max-width: 240px;
+      }
+
+      .artwork-info {
+        padding: 18px 18px 20px;
+      }
+
+      .artwork-title {
+        font-size: 22px;
+      }
+
+      .directory-groups {
+        grid-template-columns: 1fr;
+      }
+
+      #minimap-canvas {
+        width: 112px;
+        height: 84px;
+      }
+
+      .controls-hint {
+        display: none;
+      }
+
+      .joystick-zone {
+        width: 104px;
+        height: 104px;
+        opacity: 0.78;
+      }
+
+      .interact-keycap {
+        display: none;
+      }
+    }
+
+    @media (hover: none) and (pointer: coarse) {
+      .joystick-zone {
+        opacity: 0.84;
+      }
+      .interact-keycap {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container" aria-label="2D 美術館探索畫布"></div>
+
+  <!-- 響應式 HUD 疊層 -->
+  <div class="hud-layer">
+    <div class="zone-badge" aria-live="polite">
+      <span class="zone-dot" id="hud-zone-dot"></span>
+      <div class="zone-meta">
+        <div class="zone-name" id="hud-zone-name">中央大廳</div>
+        <div class="zone-subtitle" id="hud-zone-subtitle">美術科年度成果展總導覽</div>
+      </div>
+    </div>
+
+    <div class="top-right-panel">
+      <button type="button" class="progress-btn" id="btn-directory" title="開啟全館展品清單">
+        <div class="progress-top">
+          <span>鑑賞進度</span>
+          <span class="progress-count" id="hud-progress-count">0 / 12</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="hud-progress-fill"></div>
+        </div>
+      </button>
+
+      <div class="minimap-card" title="點擊檢視展品清單" id="minimap-card">
+        <canvas id="minimap-canvas" width="160" height="120"></canvas>
+      </div>
+    </div>
+
+    <div class="controls-hint" id="controls-hint">
+      WASD / 方向鍵移動 · E 互動 · 手機可拖曳搖桿或點擊移動
+    </div>
+
+    <div class="joystick-zone" id="joystick-zone" aria-label="虛擬方向搖桿">
+      <div class="joystick-knob" id="joystick-knob"></div>
+    </div>
+
+    <button type="button" class="interact-btn" id="btn-interact">
+      <span class="interact-keycap">E</span>
+      <span class="interact-text" id="btn-interact-text">互動</span>
+    </button>
+  </div>
+
+  <!-- 展品鑑賞彈窗 -->
+  <div class="modal-backdrop" id="artwork-modal" role="dialog" aria-modal="true" aria-labelledby="modal-artwork-title">
+    <div class="modal-card">
+      <button type="button" class="modal-close" id="btn-close-artwork" aria-label="關閉鑑賞視窗">×</button>
+      <div class="artwork-layout">
+        <div class="artwork-stage">
+          <div class="artwork-frame">
+            <canvas id="modal-artwork-canvas" width="480" height="400"></canvas>
+          </div>
+        </div>
+        <div class="artwork-info">
+          <div class="badge-row">
+            <span class="pill pill-zone" id="modal-artwork-zone">水墨展區</span>
+            <span class="pill pill-viewed" id="modal-artwork-viewed">✓ 已瀏覽</span>
+          </div>
+          <h2 class="artwork-title" id="modal-artwork-title">作品標題</h2>
+          <p class="artwork-artist" id="modal-artwork-artist">創作者姓名</p>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">媒材技法</div>
+              <div class="meta-value" id="modal-artwork-medium">—</div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">作品尺寸</div>
+              <div class="meta-value" id="modal-artwork-dimensions">—</div>
+            </div>
+          </div>
+          <p class="artwork-desc" id="modal-artwork-desc"></p>
+          <div class="modal-nav">
+            <div>
+              <button type="button" class="btn-outline" id="btn-prev-artwork">← 上一件</button>
+              <button type="button" class="btn-outline" id="btn-next-artwork">下一件 →</button>
+            </div>
+            <button type="button" class="btn-primary" id="btn-artwork-done">繼續探索</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 門牌與導覽員對話彈窗 -->
+  <div class="modal-backdrop" id="message-modal" role="dialog" aria-modal="true" aria-labelledby="modal-message-title">
+    <div class="modal-card message-card" id="message-card">
+      <button type="button" class="modal-close" id="btn-close-message" aria-label="關閉訊息">×</button>
+      <span class="message-badge" id="modal-message-badge">GALLERY</span>
+      <h2 class="message-title" id="modal-message-title">標題</h2>
+      <p class="message-body" id="modal-message-body"></p>
+      <button type="button" class="btn-primary" id="btn-message-ok">我知道了</button>
+    </div>
+  </div>
+
+  <!-- 全館展品清單彈窗 -->
+  <div class="modal-backdrop" id="directory-modal" role="dialog" aria-modal="true" aria-labelledby="directory-title">
+    <div class="modal-card directory-card">
+      <button type="button" class="modal-close" id="btn-close-directory" aria-label="關閉展品清單">×</button>
+      <div class="directory-header">
+        <h2 class="directory-title" id="directory-title">全館展品總覽</h2>
+        <span class="pill pill-viewed" id="directory-summary">已鑑賞 0 / 12</span>
+      </div>
+      <div class="directory-groups" id="directory-groups"></div>
+      <div class="directory-footer">
+        <span>點擊任一作品即可立即開啟鑑賞並標記為已瀏覽。</span>
+        <button type="button" class="btn-outline" id="btn-reset-progress">重置瀏覽紀錄</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 透過 Vite 與原生 ES Modules 載入 Phaser 3 與遊戲主程式 -->
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
