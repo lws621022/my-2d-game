@@ -3,7 +3,7 @@ name: Deploy Three.js Museum to GitHub Pages
 on:
   push:
     branches:
-      - threejs-test
+      - main
   workflow_dispatch:
 
 permissions:
