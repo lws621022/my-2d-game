@@ -1,9 +1,8 @@
 /**
- * 遊戲入口模組：初始化 Phaser 3 引擎、響應式縮放設定，
- * 並串接 HTML/CSS 展品鑑賞彈窗、展區清單、小地圖與觸控虛擬搖桿。
+ * 遊戲入口模組：啟動 Three.js 真 3D 美術館場景，
+ * 並串接 HTML/CSS 展品鑑賞彈窗、展區清單、小地圖、視角切換與觸控虛擬搖桿。
  */
 
-import Phaser from 'phaser';
 import {
   ARTWORKS,
   EXHIBITION_ZONE_IDS,
@@ -11,12 +10,8 @@ import {
   getZoneById,
 } from './data/artworks.js';
 import { drawArtworkToCanvas } from './data/artworkRenderer.js';
-import GalleryScene, { WALL_RECTS, WORLD_HEIGHT, WORLD_WIDTH } from './scenes/GalleryScene.js';
+import Museum3DScene, { WALL_RECTS, WORLD_HEIGHT, WORLD_WIDTH } from './scene/Museum3DScene.js';
 
-/** 遊戲設計基準寬度 */
-const GAME_WIDTH = 1280;
-/** 遊戲設計基準高度 */
-const GAME_HEIGHT = 720;
 /** 虛擬搖桿最大偏移半徑（像素） */
 const JOYSTICK_MAX_RADIUS = 38;
 
@@ -111,16 +106,15 @@ class VirtualJoystick {
 }
 
 /**
- * 負責連結 Phaser 主場景事件與 HTML/CSS 介面元件的控制器類別。
+ * 負責連結 Three.js 3D 美術館場景事件與 HTML/CSS 介面元件的控制器類別。
  */
 class GalleryUIController {
   /**
    * 初始化介面控制器並取得 DOM 元素參考。
-   * @param {Phaser.Game} game Phaser 遊戲實例。
+   * @param {Museum3DScene} scene 3D 美術館場景實例。
    */
-  constructor(game) {
-    this.game = game;
-    this.scene = null;
+  constructor(scene) {
+    this.scene = scene;
     this.currentArtwork = null;
     this.latestViewedIds = new Set();
 
@@ -133,6 +127,7 @@ class GalleryUIController {
     this.controlsHint = document.getElementById('controls-hint');
     this.interactBtn = document.getElementById('btn-interact');
     this.interactText = document.getElementById('btn-interact-text');
+    this.cameraModeBtn = document.getElementById('btn-camera-mode');
     this.minimapCanvas = document.getElementById('minimap-canvas');
     this.minimapCtx = this.minimapCanvas.getContext('2d');
 
@@ -159,7 +154,7 @@ class GalleryUIController {
     this.directorySummary = document.getElementById('directory-summary');
 
     this.bindDomEvents();
-    this.waitForScene();
+    this.bindSceneEvents(this.scene);
   }
 
   /**
@@ -185,6 +180,11 @@ class GalleryUIController {
 
     document.getElementById('btn-directory').addEventListener('click', () => this.openDirectoryModal());
     document.getElementById('minimap-card').addEventListener('click', () => this.openDirectoryModal());
+
+    this.cameraModeBtn?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.scene?.toggleCameraMode();
+    });
 
     // 關閉展品彈窗
     document.getElementById('btn-close-artwork').addEventListener('click', () => this.closeAllModals());
@@ -228,24 +228,8 @@ class GalleryUIController {
   }
 
   /**
-   * 等候 Phaser GalleryScene 啟動完成並訂閱其事件。
-   */
-  waitForScene() {
-    const check = () => {
-      const scene = this.game.scene.getScene('GalleryScene');
-      if (scene && scene.events && scene.isReady) {
-        this.scene = scene;
-        this.bindSceneEvents(scene);
-        return;
-      }
-      window.setTimeout(check, 60);
-    };
-    check();
-  }
-
-  /**
-   * 訂閱場景發送的展區、互動目標、彈窗與小地圖更新事件。
-   * @param {GalleryScene} scene 美術館主場景實例。
+   * 訂閱 3D 場景發送的展區、互動目標、彈窗、視角與小地圖更新事件。
+   * @param {Museum3DScene} scene 3D 美術館場景實例。
    */
   bindSceneEvents(scene) {
     scene.events.on('scene-state-changed', (state) => {
@@ -283,11 +267,15 @@ class GalleryUIController {
       this.renderMinimap(snapshot);
     });
 
-    // 若場景已完成 create() 才完成綁定，立即同步一次初始狀態與小地圖
-    if (scene.player) {
-      scene.emitSceneState(true);
-      scene.emitMinimapUpdate();
-    }
+    scene.events.on('camera-mode-changed', (mode) => {
+      if (this.cameraModeBtn) {
+        this.cameraModeBtn.textContent = mode === 'overview' ? '視角：俯視導覽' : '視角：低角度欣賞';
+      }
+    });
+
+    // 立即同步初始狀態與小地圖
+    scene.emitSceneState(true);
+    scene.emitMinimapUpdate();
   }
 
   /**
@@ -484,33 +472,14 @@ class GalleryUIController {
 }
 
 /**
- * 啟動 Phaser 3 引擎並建立響應式美術科美術館探索遊戲。
- * @returns {Phaser.Game} 已初始化的 Phaser 遊戲實例。
+ * 啟動 Three.js 真 3D 美術館探索場景與響應式 HTML/CSS 介面控制器。
+ * @returns {Museum3DScene} 已初始化的 3D 場景實例。
  */
 function bootstrapGame() {
-  const config = {
-    type: Phaser.AUTO,
-    parent: 'game-container',
-    backgroundColor: '#2a2623',
-    scale: {
-      mode: Phaser.Scale.FIT,
-      autoCenter: Phaser.Scale.CENTER_BOTH,
-      width: GAME_WIDTH,
-      height: GAME_HEIGHT,
-    },
-    physics: {
-      default: 'arcade',
-      arcade: {
-        gravity: { y: 0 },
-        debug: false,
-      },
-    },
-    scene: [GalleryScene],
-  };
-
-  const game = new Phaser.Game(config);
-  new GalleryUIController(game);
-  return game;
+  const container = document.getElementById('game-container');
+  const museumScene = new Museum3DScene(container);
+  new GalleryUIController(museumScene);
+  return museumScene;
 }
 
 bootstrapGame();

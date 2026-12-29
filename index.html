@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%232a2623'/%3E%3Crect x='10' y='12' width='44' height='40' rx='4' fill='%23f5efe2' stroke='%23d4aa59' stroke-width='4'/%3E%3Cpath d='M16 44l11-14 8 9 7-8 8 13H16z' fill='%233f5f57'/%3E%3Ccircle cx='42' cy='24' r='5' fill='%23c85a3a'/%3E%3C/svg%3E" />
-  <title>美術科常設美術館｜2D 俯視角探索遊戲</title>
+  <title>美術科常設美術館｜3D 網頁探索遊戲</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet" />
@@ -124,13 +124,15 @@
 
     /* 右上進度按鈕與小地圖 */
     .top-right-panel {
-      position: absolute;
-      top: calc(14px + var(--safe-top));
-      right: calc(14px + var(--safe-right));
+      position: fixed;
+      top: calc(12px + var(--safe-top));
+      right: calc(12px + var(--safe-right));
       display: flex;
       flex-direction: column;
-      align-items: flex-end;
-      gap: 8px;
+      align-items: stretch;
+      gap: 6px;
+      width: min(160px, calc(100vw - 24px), 42vw);
+      max-height: calc(100vh - 24px - var(--safe-top) - var(--safe-bottom));
     }
 
     .progress-btn {
@@ -138,9 +140,10 @@
       display: flex;
       flex-direction: column;
       gap: 5px;
-      min-width: 146px;
-      padding: 9px 13px;
-      border-radius: 14px;
+      width: 100%;
+      min-width: 0;
+      padding: 8px 11px;
+      border-radius: 13px;
       background: var(--surface-glass);
       border: 1px solid var(--border-soft);
       backdrop-filter: blur(10px);
@@ -160,9 +163,10 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      font-size: 12px;
+      gap: 8px;
+      font-size: 11.5px;
       font-weight: 700;
+      white-space: nowrap;
     }
 
     .progress-count {
@@ -188,7 +192,8 @@
 
     .minimap-card {
       pointer-events: auto;
-      padding: 6px;
+      width: 100%;
+      padding: 5px;
       border-radius: 12px;
       background: var(--surface-glass);
       border: 1px solid var(--border-soft);
@@ -198,9 +203,37 @@
 
     #minimap-canvas {
       display: block;
-      width: 144px;
-      height: 108px;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 4 / 3;
       border-radius: 7px;
+    }
+
+    .camera-toggle-btn {
+      pointer-events: auto;
+      width: 100%;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-soft);
+      background: var(--surface-glass);
+      color: var(--text-light);
+      font-family: 'Noto Sans TC', sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+      transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.15s ease;
+    }
+
+    .camera-toggle-btn:hover {
+      border-color: rgba(212, 170, 89, 0.72);
+      background: rgba(42, 36, 30, 0.9);
+      transform: translateY(-1px);
     }
 
     /* 操作提示膠囊 */
@@ -706,9 +739,13 @@
         grid-template-columns: 1fr;
       }
 
-      #minimap-canvas {
-        width: 112px;
-        height: 84px;
+      .top-right-panel {
+        width: min(128px, 36vw);
+        gap: 5px;
+      }
+
+      .progress-btn {
+        padding: 7px 9px;
       }
 
       .controls-hint {
@@ -737,7 +774,7 @@
   </style>
 </head>
 <body>
-  <div id="game-container" aria-label="2D 美術館探索畫布"></div>
+  <div id="game-container" aria-label="3D 美術館探索畫布"></div>
 
   <!-- 響應式 HUD 疊層 -->
   <div class="hud-layer">
@@ -763,10 +800,14 @@
       <div class="minimap-card" title="點擊檢視展品清單" id="minimap-card">
         <canvas id="minimap-canvas" width="160" height="120"></canvas>
       </div>
+
+      <button type="button" class="camera-toggle-btn" id="btn-camera-mode" title="切換鏡頭視角（快捷鍵 V）">
+        視角：俯視導覽
+      </button>
     </div>
 
     <div class="controls-hint" id="controls-hint">
-      WASD / 方向鍵移動 · E 互動 · 手機可拖曳搖桿或點擊移動
+      WASD / 方向鍵移動 · 滾輪縮放 · V 切換視角 · E 互動 · 點擊地板走過去
     </div>
 
     <div class="joystick-zone" id="joystick-zone" aria-label="虛擬方向搖桿">
