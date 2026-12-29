@@ -203,14 +203,28 @@ export default class Museum3DScene {
     this.pointerNdc = new THREE.Vector2();
     /** @type {THREE.Raycaster} 地面與展品射線偵測器 */
     this.raycaster = new THREE.Raycaster();
-    /** @type {{ downX: number, downY: number, moved: boolean }} 區分點擊與拖曳 */
-    this.pointerMeta = { downX: 0, downY: 0, moved: false };
+    /** @type {{ downX: number, downY: number, lastX: number, lastY: number, moved: boolean, pointerId: number | null, button: number }} 區分點擊與拖曳 */
+    this.pointerMeta = { downX: 0, downY: 0, lastX: 0, lastY: 0, moved: false, pointerId: null, button: 0 };
+    /** @type {Map<number, { x: number, y: number }>} 作用中觸控指標表（支援雙指縮放） */
+    this.activePointers = new Map();
+    /** @type {number | null} 上一幀雙指距離 */
+    this.lastPinchDist = null;
 
-    // 鏡頭視角模式（動物森友會式斜俯視 / 微低角度欣賞）
-    /** @type {'overview' | 'closeup'} */
+    // 鏡頭視角模式（第三人稱環繞 / 第一人稱看展）
+    /** @type {'overview' | 'firstPerson'} */
     this.cameraMode = 'overview';
-    /** @type {number} 滾輪縮放倍率 */
-    this.cameraZoom = 1;
+    /** @type {number} 第三人稱水平環繞角（弧度，0 表示位於南側看往北側） */
+    this.orbitYaw = 0;
+    /** @type {number} 第三人稱俯仰角（弧度，限制於 0.28 ~ 1.32 避免穿入地板） */
+    this.orbitPitch = 0.78;
+    /** @type {number} 第三人稱鏡頭距離（公尺） */
+    this.orbitDistance = 15.6;
+    /** @type {number} 第一人稱水平轉頭角（弧度） */
+    this.fpYaw = 0;
+    /** @type {number} 第一人稱上下抬頭角（弧度） */
+    this.fpPitch = 0.04;
+    /** @type {number} 第一人稱目標 FOV（支援滾輪微拉近看筆觸） */
+    this.targetFov = 44;
     /** @type {THREE.Vector3} 當前鏡頭位置目標 */
     this.camDesiredPos = new THREE.Vector3();
     /** @type {THREE.Vector3} 當前鏡頭注視目標 */
@@ -1185,7 +1199,7 @@ export default class Museum3DScene {
         const body =
           viewed === total
             ? `太棒了！你已經完整鑑賞本館全部 ${total} 件美術科學生創作。歡迎隨時打開右上角「展品清單」重新回顧每一件作品的創作理念！`
-            : `歡迎參觀 3D 美術科常設展！你目前已經鑑賞了 ${viewed} / ${total} 件作品。\n\n• 桌面端：WASD / 方向鍵移動，滑鼠滾輪縮放視角，V 鍵切換俯視／低角度，E 鍵互動。\n• 手機端：使用左下角虛擬搖桿，或直接點擊地板與展品走過去互動！`;
+            : `歡迎參觀 3D 美術科常設展！你目前已經鑑賞了 ${viewed} / ${total} 件作品。\n\n• 拖曳滑鼠左／右鍵（或單指滑動）可自由旋轉視角，滾輪／雙指可縮放。\n• 按 V 鍵或點擊右上角按鈕可切換「俯視導覽」與「第一人稱看展」。\n• WASD / 方向鍵會依照目前畫面正前方移動；按 E 互動或直接點擊畫作即可鑑賞！`;
         this.events.emit('open-message', {
           badge: 'GALLERY GUIDE',
           title: '導覽員・林老師',
@@ -1378,9 +1392,12 @@ export default class Museum3DScene {
   }
 
   /**
-   * 綁定鍵盤、指標射線點擊、滾輪縮放與視窗尺寸變更事件。
+   * 綁定鍵盤、滑鼠左右鍵拖曳旋轉、觸控單指環繞／雙指縮放與 Raycaster 點擊事件。
    */
   bindEvents() {
+    /** 判定為「點擊」與「拖曳」的位移閾值（像素） */
+    const DRAG_THRESHOLD_PX = 5;
+
     this.handleKeyDown = (event) => {
       this.keysDown.add(event.code);
       if (!this.isInputLocked && (event.code === 'KeyE' || event.code === 'Space' || event.code === 'Enter')) {
@@ -1394,29 +1411,120 @@ export default class Museum3DScene {
     };
 
     const dom = this.renderer.domElement;
+    dom.style.cursor = 'grab';
+
+    this.handleContextMenu = (event) => {
+      event.preventDefault();
+    };
+
     this.handlePointerDown = (event) => {
-      if (this.isInputLocked || event.button !== 0) {
+      if (this.isInputLocked) {
         return;
       }
-      this.pointerMeta.downX = event.clientX;
-      this.pointerMeta.downY = event.clientY;
-      this.pointerMeta.moved = false;
+      // 僅支援左鍵（0）與右鍵（2）及觸控
+      if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 2) {
+        return;
+      }
+      this.activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (this.activePointers.size === 1) {
+        this.pointerMeta.pointerId = event.pointerId;
+        this.pointerMeta.button = event.button;
+        this.pointerMeta.downX = event.clientX;
+        this.pointerMeta.downY = event.clientY;
+        this.pointerMeta.lastX = event.clientX;
+        this.pointerMeta.lastY = event.clientY;
+        this.pointerMeta.moved = false;
+        this.lastPinchDist = null;
+        dom.style.cursor = 'grabbing';
+      } else if (this.activePointers.size === 2) {
+        // 雙指觸控進入縮放模式，取消單指點擊判定
+        this.pointerMeta.moved = true;
+        const pts = Array.from(this.activePointers.values());
+        this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
     };
+
     this.handlePointerMove = (event) => {
-      if (Math.hypot(event.clientX - this.pointerMeta.downX, event.clientY - this.pointerMeta.downY) > 6) {
+      if (!this.activePointers.has(event.pointerId) || this.isInputLocked) {
+        return;
+      }
+      this.activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      // 雙指縮放（第三人稱調整鏡頭距離；第一人稱調整 FOV 檢視細節）
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (this.lastPinchDist !== null) {
+          const delta = this.lastPinchDist - dist;
+          if (this.cameraMode === 'overview') {
+            this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + delta * 0.04, 6.0, 26.0);
+          } else {
+            this.targetFov = THREE.MathUtils.clamp(this.targetFov + delta * 0.06, 36, 60);
+          }
+        }
+        this.lastPinchDist = dist;
+        return;
+      }
+
+      if (event.pointerId !== this.pointerMeta.pointerId) {
+        return;
+      }
+
+      const dx = event.clientX - this.pointerMeta.lastX;
+      const dy = event.clientY - this.pointerMeta.lastY;
+      this.pointerMeta.lastX = event.clientX;
+      this.pointerMeta.lastY = event.clientY;
+
+      const totalDist = Math.hypot(
+        event.clientX - this.pointerMeta.downX,
+        event.clientY - this.pointerMeta.downY,
+      );
+      if (totalDist >= DRAG_THRESHOLD_PX) {
         this.pointerMeta.moved = true;
       }
+
+      if (this.pointerMeta.moved) {
+        if (this.cameraMode === 'overview') {
+          this.orbitYaw -= dx * 0.0068;
+          this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.0056, 0.28, 1.32);
+        } else {
+          // 第一人稱自然拖曳轉頭：向左拖看右邊、向下拖看上方挑高
+          this.fpYaw += dx * 0.0055;
+          this.fpPitch = THREE.MathUtils.clamp(this.fpPitch + dy * 0.0046, -0.78, 0.92);
+        }
+      }
     };
+
     this.handlePointerUp = (event) => {
-      if (this.isInputLocked || this.pointerMeta.moved || event.button !== 0) {
+      const wasMainPointer = event.pointerId === this.pointerMeta.pointerId;
+      this.activePointers.delete(event.pointerId);
+      if (this.activePointers.size < 2) {
+        this.lastPinchDist = null;
+      }
+      if (this.activePointers.size === 0) {
+        dom.style.cursor = 'grab';
+      }
+
+      if (!wasMainPointer || this.isInputLocked) {
         return;
       }
-      this.handleSceneClick(event.clientX, event.clientY);
+      const isLeftClick = event.pointerType !== 'mouse' || this.pointerMeta.button === 0;
+      const shouldClick = isLeftClick && !this.pointerMeta.moved;
+      this.pointerMeta.pointerId = null;
+
+      if (shouldClick) {
+        this.handleSceneClick(event.clientX, event.clientY);
+      }
     };
 
     this.handleWheel = (event) => {
       event.preventDefault();
-      this.cameraZoom = THREE.MathUtils.clamp(this.cameraZoom + event.deltaY * 0.0008, 0.65, 1.65);
+      if (this.cameraMode === 'overview') {
+        this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + event.deltaY * 0.012, 6.0, 26.0);
+      } else {
+        this.targetFov = THREE.MathUtils.clamp(this.targetFov + event.deltaY * 0.018, 36, 60);
+      }
     };
 
     this.handleResize = () => {
@@ -1433,9 +1541,11 @@ export default class Museum3DScene {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     dom.addEventListener('pointerdown', this.handlePointerDown);
-    dom.addEventListener('pointermove', this.handlePointerMove);
-    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('contextmenu', this.handleContextMenu);
     dom.addEventListener('wheel', this.handleWheel, { passive: false });
   }
 
@@ -1497,11 +1607,24 @@ export default class Museum3DScene {
   }
 
   /**
-   * 切換「俯視導覽／微低角度欣賞」兩種 3D 鏡頭視角。
-   * @returns {'overview' | 'closeup'} 切換後的視角模式。
+   * 切換「第三人稱俯視導覽／第一人稱看展」兩種視角，並同步角色顯示與水平朝向。
+   * @returns {'overview' | 'firstPerson'} 切換後的視角模式。
    */
   toggleCameraMode() {
-    this.cameraMode = this.cameraMode === 'overview' ? 'closeup' : 'overview';
+    if (this.cameraMode === 'overview') {
+      this.cameraMode = 'firstPerson';
+      this.fpYaw = this.orbitYaw;
+      this.fpPitch = 0.04;
+      this.targetFov = 54;
+      this.playerGroup.visible = false;
+    } else {
+      this.cameraMode = 'overview';
+      this.orbitYaw = this.fpYaw;
+      this.playerYaw = this.fpYaw + Math.PI;
+      this.playerGroup.rotation.y = this.playerYaw;
+      this.targetFov = 44;
+      this.playerGroup.visible = true;
+    }
     this.events.emit('camera-mode-changed', this.cameraMode);
     return this.cameraMode;
   }
@@ -1532,6 +1655,12 @@ export default class Museum3DScene {
       this.joystickVector.x = 0;
       this.joystickVector.y = 0;
       this.keysDown.clear();
+      this.activePointers.clear();
+      this.lastPinchDist = null;
+      this.pointerMeta.pointerId = null;
+      if (this.renderer?.domElement) {
+        this.renderer.domElement.style.cursor = 'grab';
+      }
       this.waypointRing.visible = false;
     }
   }
@@ -1681,27 +1810,40 @@ export default class Museum3DScene {
 
   /**
    * 綜合鍵盤、虛擬搖桿與 Raycaster 目標計算 3D 移動與角色轉向。
+   * 鍵盤與搖桿皆以目前鏡頭面對的水平方向（forward / right）換算移動向量。
    * @param {number} dt 幀間隔時間（秒）。
    */
   updatePlayerMovement(dt) {
+    let inputRight = 0;
+    let inputForward = 0;
+
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) inputRight -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) inputRight += 1;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) inputForward += 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) inputForward -= 1;
+
+    const hasKeyboard = inputRight !== 0 || inputForward !== 0;
+    const joyMag = Math.hypot(this.joystickVector.x, this.joystickVector.y);
+
     let vx = 0;
     let vz = 0;
-
-    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) vx -= 1;
-    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) vx += 1;
-    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) vz -= 1;
-    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) vz += 1;
-
-    const hasKeyboard = vx !== 0 || vz !== 0;
-    const joyMag = Math.hypot(this.joystickVector.x, this.joystickVector.y);
+    const activeYaw = this.cameraMode === 'firstPerson' ? this.fpYaw : this.orbitYaw;
+    const forwardX = -Math.sin(activeYaw);
+    const forwardZ = -Math.cos(activeYaw);
+    const rightX = Math.cos(activeYaw);
+    const rightZ = -Math.sin(activeYaw);
 
     if (hasKeyboard) {
       this.moveTarget = null;
       this.waypointRing.visible = false;
       this.notifyFirstMove();
+      vx = forwardX * inputForward + rightX * inputRight;
+      vz = forwardZ * inputForward + rightZ * inputRight;
     } else if (joyMag > 0.12) {
-      vx = this.joystickVector.x;
-      vz = this.joystickVector.y;
+      const jForward = -this.joystickVector.y;
+      const jRight = this.joystickVector.x;
+      vx = forwardX * jForward + rightX * jRight;
+      vz = forwardZ * jForward + rightZ * jRight;
     } else if (this.moveTarget) {
       const dx = this.moveTarget.x - this.playerGroup.position.x;
       const dz = this.moveTarget.z - this.playerGroup.position.z;
@@ -1729,14 +1871,15 @@ export default class Museum3DScene {
         vx /= mag;
         vz /= mag;
       }
+      const moveSpeed = this.cameraMode === 'firstPerson' ? PLAYER_SPEED * 0.78 : PLAYER_SPEED;
       const next = this.resolveCollisions(
-        this.playerGroup.position.x + vx * PLAYER_SPEED * dt,
-        this.playerGroup.position.z + vz * PLAYER_SPEED * dt,
+        this.playerGroup.position.x + vx * moveSpeed * dt,
+        this.playerGroup.position.z + vz * moveSpeed * dt,
       );
       this.playerGroup.position.set(next.x, 0, next.z);
 
-      // 平滑轉向移動方向
-      const targetYaw = Math.atan2(vx, vz);
+      // 第三人稱時平滑轉向移動方向；第一人稱同步朝向避免切回時突兀跳動
+      const targetYaw = this.cameraMode === 'firstPerson' ? this.fpYaw + Math.PI : Math.atan2(vx, vz);
       let diff = targetYaw - this.playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1810,23 +1953,45 @@ export default class Museum3DScene {
   }
 
   /**
-   * 更新動物森友會式第三人稱斜俯視透視鏡頭平滑跟隨與縮放。
+   * 更新第三人稱自由環繞鏡頭與第一人稱眼睛高度看展鏡頭的平滑插值。
    * @param {number} dt 幀間隔時間（秒）。
    */
   updateCamera(dt) {
     const p = this.playerGroup.position;
-    const baseY = this.cameraMode === 'overview' ? 10.6 : 5.4;
-    const baseZ = this.cameraMode === 'overview' ? 11.4 : 8.8;
-    const lookY = this.cameraMode === 'overview' ? 1.0 : 1.75;
+    const lerp = 1 - Math.exp(-dt * 7.5);
 
-    this.camDesiredPos.set(p.x, baseY * this.cameraZoom, p.z + baseZ * this.cameraZoom);
-    const lerp = 1 - Math.exp(-dt * 5.8);
-    this.camera.position.lerp(this.camDesiredPos, lerp);
+    // 平滑更新 FOV（第一人稱滾輪可微微拉近細看筆觸）
+    if (Math.abs(this.camera.fov - this.targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.targetFov, lerp);
+      this.camera.updateProjectionMatrix();
+    }
 
-    this.camLookCurrent.x = THREE.MathUtils.lerp(this.camLookCurrent.x, p.x, lerp);
-    this.camLookCurrent.y = THREE.MathUtils.lerp(this.camLookCurrent.y, lookY, lerp);
-    this.camLookCurrent.z = THREE.MathUtils.lerp(this.camLookCurrent.z, p.z - 0.5, lerp);
-    this.camera.lookAt(this.camLookCurrent);
+    if (this.cameraMode === 'firstPerson') {
+      const eyeHeight = 1.56;
+      const bobY = this.playerGroup.userData.bodyRoot.position.y * 0.45;
+      this.camDesiredPos.set(p.x, eyeHeight + bobY, p.z);
+      this.camera.position.lerp(this.camDesiredPos, 1 - Math.exp(-dt * 12));
+
+      const cosPitch = Math.cos(this.fpPitch);
+      const lookX = this.camera.position.x - Math.sin(this.fpYaw) * cosPitch * 4;
+      const lookY = this.camera.position.y + Math.sin(this.fpPitch) * 4;
+      const lookZ = this.camera.position.z - Math.cos(this.fpYaw) * cosPitch * 4;
+      this.camLookCurrent.set(lookX, lookY, lookZ);
+      this.camera.lookAt(this.camLookCurrent);
+    } else {
+      const cosP = Math.cos(this.orbitPitch);
+      const ox = Math.sin(this.orbitYaw) * cosP * this.orbitDistance;
+      const oy = Math.max(1.2, Math.sin(this.orbitPitch) * this.orbitDistance);
+      const oz = Math.cos(this.orbitYaw) * cosP * this.orbitDistance;
+
+      this.camDesiredPos.set(p.x + ox, Math.max(1.15, oy), p.z + oz);
+      this.camera.position.lerp(this.camDesiredPos, lerp);
+
+      this.camLookCurrent.x = THREE.MathUtils.lerp(this.camLookCurrent.x, p.x, lerp);
+      this.camLookCurrent.y = THREE.MathUtils.lerp(this.camLookCurrent.y, 1.15, lerp);
+      this.camLookCurrent.z = THREE.MathUtils.lerp(this.camLookCurrent.z, p.z, lerp);
+      this.camera.lookAt(this.camLookCurrent);
+    }
   }
 
   /**
@@ -1942,11 +2107,13 @@ export default class Museum3DScene {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     const dom = this.renderer?.domElement;
     if (dom) {
       dom.removeEventListener('pointerdown', this.handlePointerDown);
-      dom.removeEventListener('pointermove', this.handlePointerMove);
-      dom.removeEventListener('pointerup', this.handlePointerUp);
+      dom.removeEventListener('contextmenu', this.handleContextMenu);
       dom.removeEventListener('wheel', this.handleWheel);
     }
     this.renderer?.dispose();

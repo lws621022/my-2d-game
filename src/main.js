@@ -269,7 +269,7 @@ class GalleryUIController {
 
     scene.events.on('camera-mode-changed', (mode) => {
       if (this.cameraModeBtn) {
-        this.cameraModeBtn.textContent = mode === 'overview' ? '視角：俯視導覽' : '視角：低角度欣賞';
+        this.cameraModeBtn.textContent = mode === 'overview' ? '👁 視角：俯視' : '👁 視角：第一人稱';
       }
     });
 
